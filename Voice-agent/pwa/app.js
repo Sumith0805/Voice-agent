@@ -282,7 +282,7 @@
       box.append(b);
     };
     if (kind === 'q1') VEH_KEYS.forEach((v) => mk(vehLabel(v), { vehicle: v === 'other' ? null : v }));
-    else { [0, 1, 2, 3, 4].forEach((n) => mk(String(n), { injured: n })); mk('5+', { many: true }); }
+    else { [1, 2, 3, 4].forEach((n) => mk(String(n), { injured: n })); mk('5+', { many: true }); }
   }
 
   /** Wait for a spoken answer OR a chip tap. Never blocks longer than the question timeout (10s without voice). */
