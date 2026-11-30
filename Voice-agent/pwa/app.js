@@ -28,7 +28,7 @@
 
   const S = {
     lang: /^te/i.test(navigator.language) ? 'te' : /^hi/i.test(navigator.language) ? 'hi' : 'en',
-    name: '', demo: true, voice: true, crash: false, sens: 2, workerUrl: '', bot: '',
+    name: '', voiceName: '', demo: true, voice: true, crash: false, sens: 2, workerUrl: '', bot: '',
     contacts: [], code: '', log: [], lastAlert: null, queue: [],
   };
   for (const k of Object.keys(S)) S[k] = store.get(k, S[k]);
@@ -44,7 +44,7 @@
   let screen = 'home';
   let degraded = false;
   let toastTimer = null;
-  const EMERGENCY_SCREENS = new Set(['home', 'listen', 'questions', 'countdown', 'status']);
+  const EMERGENCY_SCREENS = new Set(['home', 'listen', 'questions', 'countdown', 'status', 'assist']);
   const NO_BACK = new Set(['home', 'listen', 'questions', 'countdown', 'status', 'help', 'ok']);
 
   function toast(msg) {
@@ -73,12 +73,15 @@
     $('mic').setAttribute('aria-label', t('say'));
     $('btn-back').setAttribute('aria-label', t('back'));
     $('listen-lang').textContent = t('listenLang', { l: t('langName') });
+    if ($('btn-assist')) $('btn-assist').textContent = at('btn');
+    fillVoiceSelect();
     $('demo-pill').textContent = S.demo ? `${t('demoMode')} ✓` : t('falseWarn');
     renderLastAlert();
   }
   function renderLastAlert() { $('last-alert').textContent = S.lastAlert ? t('lastAlert', { t: fmtTime(S.lastAlert) }) : t('noAlert'); }
 
   function go(name) {
+    if (name !== 'assist' && A) stopAssistant(); // leaving the assistant screen ends the assistant
     screen = name;
     for (const s of document.querySelectorAll('.screen')) s.classList.toggle('hidden', s.id !== `s-${name}`);
     $('btn-back').classList.toggle('hidden', NO_BACK.has(name));
@@ -100,24 +103,56 @@
   let speakId = 0;
   let voices = [];
   if ('speechSynthesis' in window) {
-    const load = () => { voices = speechSynthesis.getVoices(); };
+    const load = () => { voices = speechSynthesis.getVoices(); fillVoiceSelect(); };
     load(); speechSynthesis.addEventListener?.('voiceschanged', load);
   }
-  function speak(text, lang = S.lang) {
+  const vLang = (v) => v.lang.replace('_', '-').toLowerCase();
+  /** Best-sounding voice for the language: the chosen one, else the highest "natural" score. */
+  function pickVoice(lang) {
+    const pool = voices.filter((v) => vLang(v).startsWith(lang));
+    if (S.voiceName) { const m = pool.find((v) => v.name === S.voiceName); if (m) return m; }
+    const tag = TAG[lang].toLowerCase();
+    const score = (v) => {
+      const n = v.name.toLowerCase(); let sc = 0;
+      if (vLang(v) === tag) sc += 5;
+      if (/natural|neural|online/.test(n)) sc += 30;
+      if (/google/.test(n)) sc += 20;
+      if (/enhanced|premium|siri|wavenet/.test(n)) sc += 20;
+      if (!v.localService) sc += 10;
+      if (/espeak|compact|default/.test(n)) sc -= 30;
+      return sc;
+    };
+    return pool.sort((a, b) => score(b) - score(a))[0] || null;
+  }
+  function fillVoiceSelect() {
+    const sel = $('set-vname'); if (!sel) return;
+    $('voice-lbl').textContent = at('voiceLbl');
+    sel.replaceChildren(new Option(at('voiceAuto'), ''));
+    for (const v of voices.filter((x) => vLang(x).startsWith(S.lang))) sel.append(new Option(v.name, v.name));
+    sel.value = [...sel.options].some((o) => o.value === S.voiceName) ? S.voiceName : '';
+  }
+  /** Speaks sentence by sentence with tiny pauses (sounds more natural, avoids Chrome cutting long text). */
+  function speak(text, lang = S.lang, force = false) {
     return new Promise((resolve) => {
-      if (!S.voice || !text || !('speechSynthesis' in window)) return resolve();
+      if ((!S.voice && !force) || !text || !('speechSynthesis' in window)) return resolve();
       const id = ++speakId;
       Listener.pause();
       try { speechSynthesis.cancel(); } catch { /* ignore */ }
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = TAG[lang];
-      u.voice = voices.find((v) => v.lang.replace('_', '-').toLowerCase() === u.lang.toLowerCase()) || voices.find((v) => v.lang.toLowerCase().startsWith(lang)) || null;
-      u.rate = 0.95;
-      let done = false;
-      const fin = () => { if (done) return; done = true; if (id === speakId) Listener.resume(); resolve(); };
-      u.onend = fin; u.onerror = fin;
-      setTimeout(fin, 2500 + text.length * 130); // some engines never fire onend
-      try { speechSynthesis.speak(u); } catch { fin(); }
+      const parts = String(text).split(/(?<=[.!?।])\s+/).filter(Boolean);
+      let finished = false, i = 0;
+      const fin = () => { if (finished) return; finished = true; if (id === speakId) Listener.resume(); resolve(); };
+      const next = () => {
+        if (id !== speakId || i >= parts.length) return fin();
+        const part = parts[i++];
+        const u = new SpeechSynthesisUtterance(part);
+        u.lang = TAG[lang]; u.voice = pickVoice(lang); u.rate = 0.95; u.pitch = 1;
+        let done = false, guard = null;
+        const adv = () => { if (done) return; done = true; clearTimeout(guard); setTimeout(next, 120); };
+        guard = setTimeout(adv, 2500 + part.length * 130); // some engines never fire onend
+        u.onend = adv; u.onerror = adv;
+        try { speechSynthesis.speak(u); } catch { adv(); }
+      };
+      next();
     });
   }
 
@@ -248,10 +283,10 @@
   const VEH_KEYS = ['bike', 'car', 'auto', 'truck', 'bus', 'other'];
   const vehLabel = (v) => t(`veh_${v}`);
 
-  function bubble(kind, text) {
+  function bubble(kind, text, box = 'chat') {
     const d = document.createElement('div');
     d.className = `bubble ${kind}`; d.textContent = text;
-    $('chat').append(d);
+    $(box).append(d);
     d.scrollIntoView({ block: 'nearest' });
   }
 
@@ -608,6 +643,353 @@
   }
   $('log-clear').addEventListener('click', () => { S.log = []; persist('log'); renderLog(); });
 
+  // ---------- voice assistant (guides the whole app by asking questions) ----------
+  const AST = {
+    en: {
+      btn: '🎙 Voice assistant',
+      voiceLbl: 'Voice (pick the most natural one)', voiceAuto: 'Auto (best available)', voiceTest: 'Hello, this is how I sound.',
+      hello: "Hi, I'm your Voice Rescue assistant. I can start an emergency, set up your name and contacts, or tell you about any screen. Say: setup, emergency, contacts, family, settings, or history. What would you like?",
+      menu: 'You can say: setup, emergency, contacts, family, settings, history, or stop.',
+      didnt: "Sorry, I didn't catch that.",
+      bye: 'Okay, closing the assistant. Stay safe.',
+      novoice: 'Voice recognition is not available here, so please tap the buttons.',
+      emergencyGo: 'Starting the emergency questions now.',
+      askName: 'What is your name? Say skip to leave it.',
+      gotName: 'Nice to meet you, {n}.',
+      askContactName: "Who should I alert in an emergency? Say the contact's name, or say skip.",
+      askContactPhone: "Now say {n}'s 10 digit mobile number, one digit at a time.",
+      badPhone: "I couldn't get a valid 10 digit number.",
+      retryPhone: "Let's try once more. Say the 10 digit number.",
+      confirmContact: 'I heard {n}, number {p}. Should I save this contact?',
+      savedContact: 'Saved {n} as an emergency contact.',
+      notSaved: 'Okay, not saved.',
+      tooMany: 'You already have 3 contacts. Delete one in the Contacts screen first.',
+      phoneFail: 'I could not get the number. You can type it in the Contacts screen.',
+      askDemo: 'Demo mode is currently {s}. In demo mode no real alerts are sent. Should demo mode be on? Say yes or no.',
+      onWord: 'on', offWord: 'off',
+      demoOn: 'Demo mode is on. No real alerts will be sent.',
+      demoOff: 'Demo mode is off. Real alerts will be sent in an emergency.',
+      setupIntro: "Let's set up the app in three quick steps: your name, an emergency contact, and demo mode.",
+      setupDone: 'Setup finished. Press and hold the big microphone, or tell me emergency, any time.',
+      settingsSummary: 'Your name is {n}. Demo mode is {d}. You have {c} emergency contacts. Say name, contact, or demo to change one, or say stop.',
+      noName: 'not set',
+      logNone: 'You have no saved incidents.',
+      logSummary: 'You have {c} saved incidents. The latest was on {t}, with {i} injured.',
+      openAsk: 'Do you want me to open that screen?',
+      familySummary: 'Family alerts work through Telegram. Your family opens the link from the Family screen, and then they receive your alerts.',
+      famLinked: '{n} family members are linked.',
+      famNoCfg: 'Family alerts are not set up yet.',
+      langDone: 'Okay, I will speak English now.',
+      c_setup: 'Setup guide', c_emergency: 'Emergency', c_contacts: 'Add contact', c_family: 'Family', c_settings: 'Settings', c_log: 'History',
+      c_yes: 'Yes', c_no: 'No', c_skip: 'Skip', c_name: 'Name', c_demo: 'Demo mode',
+    },
+    hi: {
+      btn: '🎙 वॉइस असिस्टेंट',
+      voiceLbl: 'आवाज़ (सबसे स्वाभाविक चुनें)', voiceAuto: 'अपने आप (सबसे अच्छी)', voiceTest: 'नमस्ते, मैं ऐसा सुनाई देता हूँ।',
+      hello: 'नमस्ते, मैं आपका वॉइस रेस्क्यू असिस्टेंट हूँ। मैं इमरजेंसी शुरू कर सकता हूँ, आपका नाम और संपर्क सेट कर सकता हूँ, या किसी भी स्क्रीन के बारे में बता सकता हूँ। बोलिए: सेटअप, इमरजेंसी, कॉन्टैक्ट, फैमिली, सेटिंग्स, या हिस्ट्री। आप क्या करना चाहेंगे?',
+      menu: 'आप बोल सकते हैं: सेटअप, इमरजेंसी, कॉन्टैक्ट, फैमिली, सेटिंग्स, हिस्ट्री, या स्टॉप।',
+      didnt: 'माफ़ कीजिए, मैं समझ नहीं पाया।',
+      bye: 'ठीक है, असिस्टेंट बंद कर रहा हूँ। सुरक्षित रहें।',
+      novoice: 'यहाँ वॉयस पहचान उपलब्ध नहीं है, कृपया बटन दबाएँ।',
+      emergencyGo: 'अभी इमरजेंसी के सवाल शुरू कर रहा हूँ।',
+      askName: "आपका नाम क्या है? छोड़ने के लिए 'स्किप' बोलिए।",
+      gotName: 'आपसे मिलकर खुशी हुई, {n}।',
+      askContactName: "इमरजेंसी में मुझे किसे अलर्ट करना चाहिए? संपर्क का नाम बोलिए, या 'स्किप' बोलिए।",
+      askContactPhone: '{n} का 10 अंकों का मोबाइल नंबर एक-एक अंक करके बोलिए।',
+      badPhone: 'मुझे सही 10 अंकों का नंबर नहीं मिला।',
+      retryPhone: 'एक बार फिर कोशिश करते हैं। 10 अंकों का नंबर बोलिए।',
+      confirmContact: 'मैंने सुना {n}, नंबर {p}। क्या यह संपर्क सेव कर दूँ?',
+      savedContact: '{n} को इमरजेंसी संपर्क के रूप में सेव कर दिया।',
+      notSaved: 'ठीक है, सेव नहीं किया।',
+      tooMany: 'आपके पास पहले से 3 संपर्क हैं। पहले संपर्क स्क्रीन से एक हटाइए।',
+      phoneFail: 'मैं नंबर नहीं समझ पाया। आप इसे संपर्क स्क्रीन में टाइप कर सकते हैं।',
+      askDemo: 'डेमो मोड अभी {s} है। डेमो मोड में असली अलर्ट नहीं भेजे जाते। क्या डेमो मोड चालू रहे? हाँ या नहीं बोलिए।',
+      onWord: 'चालू', offWord: 'बंद',
+      demoOn: 'डेमो मोड चालू है। कोई असली अलर्ट नहीं भेजा जाएगा।',
+      demoOff: 'डेमो मोड बंद है। इमरजेंसी में असली अलर्ट भेजे जाएंगे।',
+      setupIntro: 'आइए तीन आसान चरणों में ऐप सेट करें: आपका नाम, एक इमरजेंसी संपर्क, और डेमो मोड।',
+      setupDone: 'सेटअप पूरा हुआ। बड़े माइक को दबाकर रखिए, या मुझसे कभी भी इमरजेंसी बोलिए।',
+      settingsSummary: 'आपका नाम {n} है। डेमो मोड {d} है। आपके {c} इमरजेंसी संपर्क हैं। बदलने के लिए नाम, कॉन्टैक्ट या डेमो बोलिए, या स्टॉप बोलिए।',
+      noName: 'सेट नहीं है',
+      logNone: 'कोई सेव की हुई घटना नहीं है।',
+      logSummary: 'आपकी {c} घटनाएँ सेव हैं। सबसे ताज़ा {t} को थी, जिसमें {i} घायल थे।',
+      openAsk: 'क्या मैं वह स्क्रीन खोल दूँ?',
+      familySummary: 'फैमिली अलर्ट टेलीग्राम से काम करते हैं। आपका परिवार फैमिली स्क्रीन का लिंक खोलकर जुड़ता है, फिर उन्हें आपके अलर्ट मिलते हैं।',
+      famLinked: '{n} परिवार के सदस्य जुड़े हैं।',
+      famNoCfg: 'फैमिली अलर्ट अभी सेट नहीं हैं।',
+      langDone: 'ठीक है, अब मैं हिन्दी में बोलूँगा।',
+      c_setup: 'सेटअप गाइड', c_emergency: 'इमरजेंसी', c_contacts: 'कॉन्टैक्ट जोड़ें', c_family: 'फैमिली', c_settings: 'सेटिंग्स', c_log: 'हिस्ट्री',
+      c_yes: 'हाँ', c_no: 'नहीं', c_skip: 'स्किप', c_name: 'नाम', c_demo: 'डेमो मोड',
+    },
+    te: {
+      btn: '🎙 వాయిస్ అసిస్టెంట్',
+      voiceLbl: 'వాయిస్ (అత్యంత సహజమైనది ఎంచుకోండి)', voiceAuto: 'ఆటో (ఉత్తమమైనది)', voiceTest: 'నమస్కారం, నా గొంతు ఇలా ఉంటుంది.',
+      hello: 'నమస్కారం, నేను మీ వాయిస్ రెస్క్యూ అసిస్టెంట్‌ని. నేను ఎమర్జెన్సీ ప్రారంభించగలను, మీ పేరు మరియు కాంటాక్ట్‌లు సెట్ చేయగలను, లేదా ఏ స్క్రీన్ గురించైనా చెప్పగలను. చెప్పండి: సెటప్, ఎమర్జెన్సీ, కాంటాక్ట్, ఫ్యామిలీ, సెట్టింగ్స్, లేదా హిస్టరీ. మీకు ఏం కావాలి?',
+      menu: 'మీరు చెప్పవచ్చు: సెటప్, ఎమర్జెన్సీ, కాంటాక్ట్, ఫ్యామిలీ, సెట్టింగ్స్, హిస్టరీ, లేదా స్టాప్.',
+      didnt: 'క్షమించండి, నాకు అర్థం కాలేదు.',
+      bye: 'సరే, అసిస్టెంట్‌ని మూసేస్తున్నాను. జాగ్రత్తగా ఉండండి.',
+      novoice: 'ఇక్కడ వాయిస్ గుర్తింపు అందుబాటులో లేదు, దయచేసి బటన్లు నొక్కండి.',
+      emergencyGo: 'ఇప్పుడు ఎమర్జెన్సీ ప్రశ్నలు ప్రారంభిస్తున్నాను.',
+      askName: "మీ పేరు ఏమిటి? వదిలేయడానికి 'స్కిప్' అనండి.",
+      gotName: 'మిమ్మల్ని కలవడం సంతోషం, {n}.',
+      askContactName: "ఎమర్జెన్సీలో నేను ఎవరిని అలర్ట్ చేయాలి? కాంటాక్ట్ పేరు చెప్పండి, లేదా 'స్కిప్' అనండి.",
+      askContactPhone: '{n} 10 అంకెల మొబైల్ నంబర్‌ను ఒక్కో అంకె చొప్పున చెప్పండి.',
+      badPhone: 'నాకు సరైన 10 అంకెల నంబర్ అందలేదు.',
+      retryPhone: 'మరోసారి ప్రయత్నిద్దాం. 10 అంకెల నంబర్ చెప్పండి.',
+      confirmContact: 'నాకు వినిపించింది {n}, నంబర్ {p}. ఈ కాంటాక్ట్‌ను సేవ్ చేయమంటారా?',
+      savedContact: '{n}ని ఎమర్జెన్సీ కాంటాక్ట్‌గా సేవ్ చేశాను.',
+      notSaved: 'సరే, సేవ్ చేయలేదు.',
+      tooMany: 'మీకు ఇప్పటికే 3 కాంటాక్ట్‌లు ఉన్నాయి. ముందు కాంటాక్ట్స్ స్క్రీన్‌లో ఒకటి తొలగించండి.',
+      phoneFail: 'నేను నంబర్ అర్థం చేసుకోలేకపోయాను. కాంటాక్ట్స్ స్క్రీన్‌లో టైప్ చేయవచ్చు.',
+      askDemo: 'డెమో మోడ్ ప్రస్తుతం {s}. డెమో మోడ్‌లో నిజమైన అలర్ట్‌లు పంపబడవు. డెమో మోడ్ ఆన్‌లో ఉండాలా? అవును లేదా కాదు అనండి.',
+      onWord: 'ఆన్', offWord: 'ఆఫ్',
+      demoOn: 'డెమో మోడ్ ఆన్‌లో ఉంది. నిజమైన అలర్ట్‌లు పంపబడవు.',
+      demoOff: 'డెమో మోడ్ ఆఫ్‌లో ఉంది. ఎమర్జెన్సీలో నిజమైన అలర్ట్‌లు పంపబడతాయి.',
+      setupIntro: 'మూడు సులభమైన దశల్లో యాప్‌ను సెట్ చేద్దాం: మీ పేరు, ఒక ఎమర్జెన్సీ కాంటాక్ట్, మరియు డెమో మోడ్.',
+      setupDone: 'సెటప్ పూర్తయింది. పెద్ద మైక్‌ను నొక్కి పట్టుకోండి, లేదా ఎప్పుడైనా నాకు ఎమర్జెన్సీ అని చెప్పండి.',
+      settingsSummary: 'మీ పేరు {n}. డెమో మోడ్ {d}. మీకు {c} ఎమర్జెన్సీ కాంటాక్ట్‌లు ఉన్నాయి. మార్చడానికి పేరు, కాంటాక్ట్ లేదా డెమో అనండి, లేదా స్టాప్ అనండి.',
+      noName: 'సెట్ చేయలేదు',
+      logNone: 'సేవ్ చేసిన సంఘటనలు ఏవీ లేవు.',
+      logSummary: 'మీకు {c} సంఘటనలు సేవ్ అయ్యాయి. తాజాది {t} న, {i} గాయపడ్డారు.',
+      openAsk: 'ఆ స్క్రీన్ తెరవమంటారా?',
+      familySummary: 'ఫ్యామిలీ అలర్ట్‌లు టెలిగ్రామ్ ద్వారా పనిచేస్తాయి. మీ కుటుంబం ఫ్యామిలీ స్క్రీన్‌లోని లింక్ తెరిచి కనెక్ట్ అవుతారు, అప్పుడు వారికి మీ అలర్ట్‌లు వస్తాయి.',
+      famLinked: '{n} కుటుంబ సభ్యులు కనెక్ట్ అయ్యారు.',
+      famNoCfg: 'ఫ్యామిలీ అలర్ట్‌లు ఇంకా సెట్ కాలేదు.',
+      langDone: 'సరే, ఇప్పుడు తెలుగులో మాట్లాడతాను.',
+      c_setup: 'సెటప్ గైడ్', c_emergency: 'ఎమర్జెన్సీ', c_contacts: 'కాంటాక్ట్ జోడించు', c_family: 'ఫ్యామిలీ', c_settings: 'సెట్టింగ్స్', c_log: 'హిస్టరీ',
+      c_yes: 'అవును', c_no: 'కాదు', c_skip: 'స్కిప్', c_name: 'పేరు', c_demo: 'డెమో మోడ్',
+    },
+  };
+  const at = (key, vars = {}) => String(AST[S.lang]?.[key] ?? AST.en[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? `{${k}}`);
+
+  // Words the assistant understands (English, Hindi and Telugu, Latin or native script)
+  const KW = {
+    stop: ['stop', 'exit', 'quit', 'home', 'back', 'close', 'bye', 'बंद', 'रुको', 'स्टॉप', 'होम', 'वापस', 'ఆపు', 'స్టాప్', 'హోమ్', 'వెనుక'],
+    hindi: ['hindi', 'हिंदी', 'हिन्दी', 'హిందీ'],
+    telugu: ['telugu', 'तेलुगु', 'తెలుగు'],
+    english: ['english', 'अंग्रेज़ी', 'अंग्रेजी', 'इंग्लिश', 'ఇంగ్లీష్'],
+    setup: ['setup', 'set up', 'guide', 'walkthrough', 'tour', 'सेटअप', 'गाइड', 'సెటప్', 'గైడ్'],
+    contacts: ['contact', 'कॉन्टैक्ट', 'संपर्क', 'कांटेक्ट', 'కాంటాక్ట్', 'సంప్రదింపు'],
+    family: ['family', 'telegram', 'परिवार', 'फैमिली', 'ఫ్యామిలీ', 'కుటుంబం'],
+    settings: ['setting', 'सेटिंग', 'సెట్టింగ్'],
+    log: ['history', 'incident', 'हिस्ट्री', 'इतिहास', 'हिस्टरी', 'హిస్టరీ', 'చరిత్ర'],
+    repeat: ['repeat', 'options', 'what can', 'again', 'दोबारा', 'फिर से', 'మళ్లీ'],
+    emergency: ['emergency', 'accident', 'help me', 'help', 'sos', 'crash', 'इमरजेंसी', 'आपातकाल', 'दुर्घटना', 'एक्सीडेंट', 'मदद', 'ఎమర్జెన్సీ', 'ప్రమాదం', 'యాక్సిడెంట్', 'సహాయం'],
+    name: ['name', 'naam', 'नाम', 'పేరు'],
+    demo: ['demo', 'डेमो', 'డెమో'],
+  };
+  const YES = ['yes', 'yeah', 'yep', 'sure', 'ok', 'okay', 'haan', 'han', 'haa', 'ji', 'हाँ', 'हां', 'हा', 'जी', 'ठीक', 'అవును', 'ఔను', 'సరే'];
+  const NO = ['no', 'nope', 'nahi', 'nahin', 'नहीं', 'नही', 'ना', 'కాదు', 'వద్దు', 'లేదు'];
+  const SKIP = ['skip', 'स्किप', 'छोड़ो', 'छोड़', 'స్కిప్', 'వదిలేయి'];
+  const words = (txt) => String(txt).toLowerCase().split(/[\s,.!?।]+/).filter(Boolean);
+  const isSkip = (txt) => words(txt).some((w) => SKIP.includes(w));
+  const yesNo = (txt) => { const w = words(txt); if (w.some((x) => NO.includes(x))) return 'no'; if (w.some((x) => YES.includes(x))) return 'yes'; return null; };
+  function parseCmd(txt, keys) {
+    const s = String(txt).toLowerCase();
+    for (const k of keys) if (KW[k].some((w) => s.includes(w))) return k;
+    return null;
+  }
+  const MAIN_CMDS = ['stop', 'hindi', 'telugu', 'english', 'setup', 'contacts', 'family', 'settings', 'log', 'repeat'];
+  const NUM_WORDS = { zero: 0, oh: 0, one: 1, won: 1, two: 2, to: 2, too: 2, three: 3, four: 4, for: 4, five: 5, six: 6, seven: 7, eight: 8, ate: 8, nine: 9 };
+  function digitsOf(s) {
+    return String(s).toLowerCase()
+      .replace(/[०-९]/g, (c) => String(c.charCodeAt(0) - 0x966)) // Devanagari digits
+      .replace(/[౦-౯]/g, (c) => String(c.charCodeAt(0) - 0xC66)) // Telugu digits
+      .split(/[^a-z0-9]+/).map((w) => (w in NUM_WORDS ? String(NUM_WORDS[w]) : /^\d+$/.test(w) ? w : '')).join('');
+  }
+  const cleanName = (s) => String(s).replace(/^(my name is|i am|i'm|this is|mera naam|मेरा नाम|నా పేరు)\s+/i, '').replace(/\s+(hai|है)$/i, '').replace(/[^\p{L}\p{M}\s.'-]/gu, '').trim().slice(0, 40);
+
+  let A = null; // active assistant session
+
+  function mountAssistantUI() {
+    const sec = document.createElement('section');
+    sec.id = 's-assist'; sec.className = 'screen hidden';
+    sec.innerHTML = '<div id="a-chat" class="chat" aria-live="polite"></div><div id="a-chips" class="chips"></div>' +
+      '<div id="a-listen" class="listenrow off"><i></i><span id="a-live"></span></div>' +
+      '<button id="a-stop" class="btn cancel" data-i18n="stop"></button>';
+    document.querySelector('main').append(sec);
+    const btn = document.createElement('button');
+    btn.id = 'btn-assist'; btn.className = 'btn primary';
+    $('s-home').querySelector('.grid').before(btn);
+    btn.addEventListener('click', runAssistant);
+    const lab = document.createElement('label'); lab.className = 'field';
+    lab.innerHTML = '<span id="voice-lbl"></span><select id="set-vname"></select>';
+    $('set-voice').closest('label').after(lab);
+    $('set-vname').addEventListener('change', (e) => { S.voiceName = e.target.value; persist('voiceName'); speak(at('voiceTest'), S.lang, true); });
+    $('a-stop').addEventListener('click', () => { stopAssistant(); go('home'); });
+  }
+
+  function stopAssistant() {
+    const my = A; if (!my) return;
+    my.on = false; A = null; speakId++;
+    abortCurrentListen?.(null); my.chipResolve?.(null);
+    try { speechSynthesis.cancel(); } catch { /* ignore */ }
+    $('a-listen').classList.add('off');
+  }
+
+  const aBubble = (kind, text) => bubble(kind, text, 'a-chat');
+  async function aSay(my, text) {
+    if (!my.on) return;
+    aBubble('bot', text);
+    await speak(text, S.lang, true); // the assistant always speaks, even if "voice replies" is off
+  }
+  function renderAChips(my, cmds) {
+    const box = $('a-chips'); box.replaceChildren();
+    for (const c of cmds) {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = at(`c_${c}`);
+      b.addEventListener('click', () => my.chipResolve?.(c));
+      box.append(b);
+    }
+  }
+  /** Wait for a spoken answer or a chip tap. Resolves text, or null on silence. */
+  function aHear(my, ms = 9000) {
+    return new Promise((resolve) => {
+      if (!my.on) return resolve(null);
+      let done = false;
+      const canVoice = voiceOK();
+      const fin = (v) => { if (done) return; done = true; my.chipResolve = null; clearTimeout(cap); abortCurrentListen?.(null); $('a-listen').classList.add('off'); resolve(v); };
+      const cap = setTimeout(() => fin(null), canVoice ? ms + 3000 : 60000);
+      my.chipResolve = fin;
+      $('a-live').textContent = '';
+      if (canVoice) {
+        $('a-listen').classList.remove('off');
+        listenFor({ ms, onText: (x) => { $('a-live').textContent = x; } }).then((txt) => fin(txt ? String(txt) : null));
+      }
+    });
+  }
+  async function askYesNo(my, prompt) {
+    for (let i = 0; i < 2 && my.on; i++) {
+      await aSay(my, i ? at('didnt') + ' ' + prompt : prompt);
+      renderAChips(my, ['yes', 'no']);
+      const txt = await aHear(my, 7000);
+      if (!my.on) return null;
+      if (txt) { aBubble('me', txt); const yn = yesNo(txt); if (yn) return yn; }
+    }
+    return null;
+  }
+  async function offerOpen(my, name) {
+    if ((await askYesNo(my, at('openAsk'))) === 'yes') { stopAssistant(); go(name); }
+  }
+
+  async function askName(my) {
+    await aSay(my, at('askName')); renderAChips(my, ['skip']);
+    const txt = await aHear(my, 10000);
+    if (!my.on || !txt) return;
+    aBubble('me', txt);
+    if (isSkip(txt)) return;
+    const name = cleanName(txt); if (!name) return;
+    S.name = name; persist('name');
+    await aSay(my, at('gotName', { n: name }));
+  }
+  async function addContact(my) {
+    if (S.contacts.length >= 3) { await aSay(my, at('tooMany')); return; }
+    await aSay(my, at('askContactName')); renderAChips(my, ['skip']);
+    const nm = await aHear(my, 10000);
+    if (!my.on || !nm) return;
+    aBubble('me', nm);
+    if (isSkip(nm)) return;
+    const name = cleanName(nm); if (!name) return;
+    let phone = null;
+    for (let i = 0; i < 2 && !phone && my.on; i++) {
+      await aSay(my, i ? at('retryPhone') : at('askContactPhone', { n: name })); renderAChips(my, ['skip']);
+      const ph = await aHear(my, 12000);
+      if (!my.on) return;
+      if (ph) { aBubble('me', ph); if (isSkip(ph)) return; phone = normPhone(digitsOf(ph)); }
+      if (!phone) await aSay(my, at('badPhone'));
+    }
+    if (!phone) { await aSay(my, at('phoneFail')); return; }
+    const yn = await askYesNo(my, at('confirmContact', { n: name, p: phone.split('').join(' ') }));
+    if (yn === 'yes') { S.contacts.push({ name, phone }); persist('contacts'); await aSay(my, at('savedContact', { n: name })); }
+    else await aSay(my, at('notSaved'));
+  }
+  async function askDemo(my) {
+    const yn = await askYesNo(my, at('askDemo', { s: S.demo ? at('onWord') : at('offWord') }));
+    if (!yn) return;
+    if (yn === 'yes') { S.demo = true; persist('demo'); applyI18n(); await aSay(my, at('demoOn')); return; }
+    if (!S.demo) { await aSay(my, at('demoOff')); return; }
+    if ((await askYesNo(my, t('demoOffConfirm'))) === 'yes') { S.demo = false; persist('demo'); applyI18n(); await aSay(my, at('demoOff')); }
+    else await aSay(my, at('demoOn'));
+  }
+
+  async function doSetup(my) {
+    await aSay(my, at('setupIntro'));
+    await askName(my); if (!my.on) return;
+    await addContact(my); if (!my.on) return;
+    await askDemo(my); if (!my.on) return;
+    await aSay(my, at('setupDone'));
+  }
+  async function doFamily(my) {
+    await aSay(my, at('familySummary'));
+    if (!my.on) return;
+    if (workerBase()) {
+      try {
+        const r = await fetch(`${workerBase()}/status?code=${encodeURIComponent(S.code)}`);
+        const j = await r.json();
+        await aSay(my, at('famLinked', { n: j.linked ?? 0 }));
+      } catch { await aSay(my, t('errOffline')); }
+    } else await aSay(my, at('famNoCfg'));
+    if (my.on) await offerOpen(my, 'family');
+  }
+  async function doSettings(my) {
+    await aSay(my, at('settingsSummary', { n: S.name || at('noName'), d: S.demo ? at('onWord') : at('offWord'), c: S.contacts.length }));
+    renderAChips(my, ['name', 'contacts', 'demo']);
+    const txt = await aHear(my, 9000);
+    if (!my.on) return;
+    if (!txt) { await offerOpen(my, 'settings'); return; }
+    aBubble('me', txt);
+    const k = parseCmd(txt, ['stop', 'name', 'contacts', 'demo']);
+    if (k === 'name') await askName(my);
+    else if (k === 'contacts') await addContact(my);
+    else if (k === 'demo') await askDemo(my);
+    else if (k !== 'stop') await offerOpen(my, 'settings');
+  }
+  async function doLog(my) {
+    if (!S.log.length) { await aSay(my, at('logNone')); return; }
+    const e = S.log[0];
+    const when = new Date(e.time).toLocaleString(TAG[S.lang], { dateStyle: 'medium', timeStyle: 'short' });
+    await aSay(my, at('logSummary', { c: S.log.length, t: when, i: e.injured ?? (e.many ? t('multiple') : t('unknown')) }));
+    if (my.on) await offerOpen(my, 'log');
+  }
+
+  async function runAssistant() {
+    if (E || A) return;
+    stopListenScreen();
+    const my = A = { on: true, chipResolve: null };
+    $('a-chat').replaceChildren(); $('a-chips').replaceChildren();
+    go('assist');
+    if (!voiceOK()) { if (!SR) setBanner(t('errSpeech'), 'speech'); aBubble('sys', at('novoice')); }
+    await aSay(my, at('hello'));
+    let misses = 0;
+    while (my.on) {
+      renderAChips(my, ['setup', 'emergency', 'contacts', 'family', 'settings', 'log']);
+      const txt = await aHear(my, 9000);
+      if (!my.on) return;
+      if (!txt) {
+        if (++misses >= 3) { await aSay(my, at('bye')); stopAssistant(); go('home'); return; }
+        await aSay(my, at('didnt') + ' ' + at('menu'));
+        continue;
+      }
+      misses = 0;
+      aBubble('me', txt);
+      let cmd = parseCmd(txt, MAIN_CMDS);
+      if (!cmd && (parseCmd(txt, ['emergency']) || NLU.analyze(txt).trigger)) cmd = 'emergency';
+      if (cmd === 'emergency') { await aSay(my, at('emergencyGo')); if (!my.on) return; stopAssistant(); runEmergency('assistant'); return; }
+      if (cmd === 'stop') { await aSay(my, at('bye')); stopAssistant(); go('home'); return; }
+      if (cmd === 'hindi' || cmd === 'telugu' || cmd === 'english') {
+        S.lang = { hindi: 'hi', telugu: 'te', english: 'en' }[cmd]; persist('lang'); applyI18n();
+        await aSay(my, at('langDone')); continue;
+      }
+      if (cmd === 'setup') await doSetup(my);
+      else if (cmd === 'contacts') await addContact(my);
+      else if (cmd === 'family') await doFamily(my);
+      else if (cmd === 'settings') await doSettings(my);
+      else if (cmd === 'log') await doLog(my);
+      else if (cmd === 'repeat') { await aSay(my, at('menu')); continue; }
+      else { await aSay(my, at('didnt') + ' ' + at('menu')); continue; }
+      if (my.on) await aSay(my, at('menu'));
+    }
+  }
+
   // ---------- wiring + boot ----------
   for (const b of document.querySelectorAll('.langs button')) b.addEventListener('click', () => {
     S.lang = b.dataset.lang; persist('lang'); applyI18n();
@@ -626,6 +1008,7 @@
 
   function boot() {
     ensureCode();
+    mountAssistantUI();
     applyI18n();
     go('home');
     if (S.crash && motionSupported()) crashStart();
