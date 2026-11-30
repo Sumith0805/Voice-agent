@@ -1,0 +1,13 @@
+{
+  "name": "voice-rescue-backend",
+  "version": "0.1.0",
+  "description": "Backend for Voice Rescue - voice-first emergency assistant (demo, simulated 112/SMS)",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test test/*.test.js"
+  }
+}

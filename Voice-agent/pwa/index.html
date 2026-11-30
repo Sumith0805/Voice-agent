@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#c62828">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="Voice-first emergency assistant for road accidents in India.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<title>Voice Rescue</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header class="bar">
+    <button id="btn-back" class="icon hidden" aria-label="Back">←</button>
+    <h1 id="title">Voice Rescue</h1>
+    <div class="langs" role="group" aria-label="Language">
+      <button data-lang="hi">हिन्दी</button>
+      <button data-lang="te">తెలుగు</button>
+      <button data-lang="en">English</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner hidden" role="alert" aria-live="assertive"></div>
+  <div id="demo-pill" class="pill" aria-live="polite"></div>
+
+  <main>
+    <!-- 1. HOME -->
+    <section id="s-home" class="screen">
+      <button id="mic" class="mic" aria-label="Emergency microphone">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a4 4 0 0 0 4-4V6a4 4 0 0 0-8 0v5a4 4 0 0 0 4 4zm6-4a6 6 0 0 1-12 0H4a8 8 0 0 0 7 7.93V22h2v-3.07A8 8 0 0 0 20 11h-2z"/></svg>
+      </button>
+      <p class="say" data-i18n="say"></p>
+      <p class="hint" data-i18n="tapMic"></p>
+      <p id="last-alert" class="muted" aria-live="polite"></p>
+      <div class="grid">
+        <button class="btn" data-go="contacts" data-i18n="btnContacts"></button>
+        <button class="btn" data-go="family" data-i18n="btnFamily"></button>
+        <button class="btn" data-go="settings" data-i18n="btnSettings"></button>
+        <button class="btn" data-go="log" data-i18n="btnLog"></button>
+      </div>
+      <button id="btn-install" class="btn ghost hidden" data-i18n="install"></button>
+    </section>
+
+    <!-- 2. LISTENING -->
+    <section id="s-listen" class="screen hidden">
+      <div id="listen-lang" class="chip"></div>
+      <div class="mic live" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 15a4 4 0 0 0 4-4V6a4 4 0 0 0-8 0v5a4 4 0 0 0 4 4zm6-4a6 6 0 0 1-12 0H4a8 8 0 0 0 7 7.93V22h2v-3.07A8 8 0 0 0 20 11h-2z"/></svg></div>
+      <p class="say" data-i18n="listening"></p>
+      <div id="listen-text" class="transcript" aria-live="polite"></div>
+      <p class="hint" data-i18n="listenHint"></p>
+      <button id="listen-stop" class="btn" data-i18n="stop"></button>
+    </section>
+
+    <!-- 3. QUESTIONS -->
+    <section id="s-questions" class="screen hidden">
+      <div id="chat" class="chat" aria-live="polite"></div>
+      <div id="chips" class="chips"></div>
+      <div id="q-listen" class="listenrow"><i></i><span id="q-live"></span></div>
+      <button id="q-cancel" class="btn cancel" data-i18n="cancel"></button>
+    </section>
+
+    <!-- 4. COUNTDOWN -->
+    <section id="s-countdown" class="screen hidden">
+      <p class="say" data-i18n="countdownTitle"></p>
+      <div id="cd-num" class="cd" aria-live="assertive">5</div>
+      <p class="hint" data-i18n="sayCancel"></p>
+      <button id="cd-cancel" class="btn cancel" data-i18n="cancel"></button>
+    </section>
+
+    <!-- 5. STATUS -->
+    <section id="s-status" class="screen hidden">
+      <p class="say" data-i18n="statusTitle"></p>
+      <ul id="steps" class="steps" aria-live="polite"></ul>
+      <div id="fb-links" class="links"></div>
+    </section>
+
+    <!-- 6. HELP -->
+    <section id="s-help" class="screen hidden">
+      <a id="call112" class="btn call" href="tel:112" data-i18n="call112"></a>
+      <p id="help-demo" class="hint"></p>
+      <p id="guidance" class="guidance" aria-live="polite"></p>
+      <div id="help-links" class="links"></div>
+      <button id="safe" class="btn safe" data-i18n="safe"></button>
+    </section>
+
+    <!-- Crash check -->
+    <section id="s-ok" class="screen hidden">
+      <p class="say" data-i18n="crashDetected"></p>
+      <p class="guidance" data-i18n="areYouOk"></p>
+      <p class="hint" data-i18n="crashSub"></p>
+      <button id="ok-btn" class="btn safe" data-i18n="imOk"></button>
+    </section>
+
+    <!-- Contacts -->
+    <section id="s-contacts" class="screen hidden">
+      <h2 data-i18n="contactsTitle"></h2>
+      <form id="contacts-form" class="form"></form>
+    </section>
+
+    <!-- Family -->
+    <section id="s-family" class="screen hidden">
+      <h2 data-i18n="familyTitle"></h2>
+      <p class="hint" data-i18n="familyHelp"></p>
+      <div id="qr" class="qr"></div>
+      <label class="field"><span data-i18n="familyLink"></span><input id="fam-link" readonly></label>
+      <div class="row">
+        <button id="fam-copy" class="btn small" data-i18n="copy"></button>
+        <button id="fam-share" class="btn small" data-i18n="share"></button>
+      </div>
+      <p id="fam-linked" class="muted" aria-live="polite"></p>
+      <div class="row">
+        <button id="fam-check" class="btn small" data-i18n="check"></button>
+        <button id="fam-test" class="btn small" data-i18n="sendTest"></button>
+      </div>
+      <p id="fam-msg" class="hint" aria-live="polite"></p>
+    </section>
+
+    <!-- Settings -->
+    <section id="s-settings" class="screen hidden">
+      <h2 data-i18n="settingsTitle"></h2>
+      <label class="field"><span data-i18n="yourName"></span><input id="set-name" autocomplete="name" maxlength="40"></label>
+      <label class="switch"><input id="set-demo" type="checkbox"><span><b data-i18n="demoMode"></b><small data-i18n="demoHelp"></small></span></label>
+      <label class="switch"><input id="set-voice" type="checkbox"><span><b data-i18n="voiceReplies"></b></span></label>
+      <label class="switch"><input id="set-crash" type="checkbox"><span><b data-i18n="crashMode"></b><small data-i18n="crashHelp"></small></span></label>
+      <label class="field"><span data-i18n="sens"></span>
+        <select id="set-sens"><option value="1" data-i18n="sensLow"></option><option value="2" data-i18n="sensMed"></option><option value="3" data-i18n="sensHigh"></option></select></label>
+      <p id="set-crash-note" class="hint"></p>
+      <details class="adv"><summary data-i18n="advanced"></summary>
+        <label class="field"><span data-i18n="workerUrl"></span><input id="set-worker" inputmode="url" autocapitalize="off" placeholder="https://….workers.dev"></label>
+        <label class="field"><span data-i18n="botName"></span><input id="set-bot" autocapitalize="off" placeholder="MyVoiceRescueBot"></label>
+      </details>
+      <h3 data-i18n="privacyTitle"></h3>
+      <p class="hint" data-i18n="privacy"></p>
+      <button id="set-reset" class="btn ghost" data-i18n="resetAll"></button>
+    </section>
+
+    <!-- Log -->
+    <section id="s-log" class="screen hidden">
+      <h2 data-i18n="logTitle"></h2>
+      <ul id="log-list" class="log"></ul>
+      <button id="log-clear" class="btn ghost" data-i18n="clearAll"></button>
+    </section>
+  </main>
+
+  <a id="call-bar" class="call-bar hidden" href="tel:112"><span data-i18n="callBar"></span></a>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+</div>
+<script src="i18n.js"></script>
+<script src="nlu.js"></script>
+<script src="qr.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

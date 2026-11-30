@@ -1,0 +1,14 @@
+name = "voice-rescue-worker"
+main = "index.js"
+compatibility_date = "2024-11-01"
+
+# Non-secret settings. Secrets are set with `wrangler secret put` (never committed):
+#   BOT_TOKEN       - token from BotFather
+#   WEBHOOK_SECRET  - any random string; also passed to Telegram's setWebhook as secret_token
+[vars]
+BOT_USERNAME = "YourBotUsername"                       # without @
+ALLOWED_ORIGIN = "https://YOUR-GITHUB-USERNAME.github.io" # origin only (no path). Comma-separate to allow several.
+
+[[kv_namespaces]]
+binding = "FAMILY"
+id = "REPLACE_WITH_KV_NAMESPACE_ID"                    # from: wrangler kv namespace create FAMILY

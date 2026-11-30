@@ -1,0 +1,11 @@
+{
+  "name": "voice-rescue-frontend",
+  "version": "0.1.0",
+  "description": "Mobile-first voice UI for Voice Rescue (static, no build step)",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.js"
+  }
+}
